@@ -22,6 +22,65 @@ class ValidatorTests(unittest.TestCase):
         text = "---\nname: demo\nmetadata:\n  version: 2.3.4\n---\n"
         self.assertEqual(validate_skills.parse_metadata_version(text), "2.3.4")
 
+    def test_extracts_quoted_nested_metadata_version(self):
+        text = '---\nname: demo\nmetadata:\n  version: "2.3.4"\n---\n'
+        self.assertEqual(validate_skills.parse_metadata_version(text), "2.3.4")
+
+    def test_skill_name_rejects_leading_trailing_and_repeated_hyphens(self):
+        for name in ("-demo", "demo-", "demo--skill"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp_dir:
+                skill_dir = Path(temp_dir) / name
+                skill_dir.mkdir()
+                (skill_dir / "SKILL.md").write_text(
+                    f"---\nname: {name}\ndescription: demo\n"
+                    "metadata:\n  version: 1.0.0\n---\n",
+                    encoding="utf-8",
+                )
+                with redirect_stdout(io.StringIO()):
+                    validate_skills.validate_skill(skill_dir)
+
+                self.assertTrue(
+                    any("no leading, trailing, or consecutive hyphens" in error
+                        for error in validate_skills.errors)
+                )
+                validate_skills.errors.clear()
+
+    def test_compatibility_field_is_limited_to_500_characters(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            skill_dir = Path(temp_dir) / "demo"
+            skill_dir.mkdir()
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: demo\ndescription: demo\n"
+                f"compatibility: {'x' * 501}\n"
+                "metadata:\n  version: 1.0.0\n---\n",
+                encoding="utf-8",
+            )
+            with redirect_stdout(io.StringIO()):
+                validate_skills.validate_skill(skill_dir)
+
+        self.assertTrue(
+            any("compatibility must contain 1-500 characters" in error
+                for error in validate_skills.errors)
+        )
+
+    def test_quoted_compatibility_limit_counts_the_value_not_quotes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            skill_dir = Path(temp_dir) / "demo"
+            skill_dir.mkdir()
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: demo\ndescription: demo\n"
+                f'compatibility: "{"x" * 500}"\n'
+                "metadata:\n  version: 1.0.0\n---\n",
+                encoding="utf-8",
+            )
+            with redirect_stdout(io.StringIO()):
+                validate_skills.validate_skill(skill_dir)
+
+        self.assertFalse(
+            any("compatibility must contain 1-500 characters" in error
+                for error in validate_skills.errors)
+        )
+
     def test_only_explicit_markdown_links_count_as_bundled_references(self):
         text = (
             "See references/obsolete.md in historical prose.\n"

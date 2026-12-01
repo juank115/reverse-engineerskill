@@ -67,7 +67,10 @@ def parse_frontmatter(text: str) -> dict[str, str]:
     for line in frontmatter_block(text).splitlines():
         if line and not line[0].isspace() and ":" in line:
             key, _, value = line.partition(":")
-            fields[key.strip()] = value.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+                value = value[1:-1]
+            fields[key.strip()] = value
     return fields
 
 
@@ -81,9 +84,12 @@ def parse_metadata_version(text: str) -> str:
         if in_metadata and line and not line[0].isspace():
             break
         if in_metadata:
-            match = re.fullmatch(r"\s+version:\s*([^\s#]+)\s*(?:#.*)?", line)
+            match = re.fullmatch(
+                r"""\s+version:\s*(?:"([^"]+)"|'([^']+)'|([^\s#]+))\s*(?:#.*)?""",
+                line,
+            )
             if match:
-                return match.group(1)
+                return next(value for value in match.groups() if value is not None)
     return ""
 
 
@@ -151,8 +157,16 @@ def validate_skill(skill_dir: Path) -> tuple[str, str] | None:
     name = fields.get("name", "")
     if not name:
         fail(f"{skill_md}: frontmatter missing 'name'")
-    elif not re.fullmatch(r"[a-z0-9-]{1,64}", name):
-        fail(f"{skill_md}: name '{name}' must be kebab-case, <= 64 chars")
+    elif (
+        not re.fullmatch(r"[a-z0-9-]{1,64}", name)
+        or name.startswith("-")
+        or name.endswith("-")
+        or "--" in name
+    ):
+        fail(
+            f"{skill_md}: name '{name}' must be kebab-case, <= 64 chars, "
+            "with no leading, trailing, or consecutive hyphens"
+        )
     elif any(word in name for word in RESERVED_NAMES):
         fail(f"{skill_md}: name '{name}' uses a reserved word")
     elif name != skill_dir.name:
@@ -169,6 +183,16 @@ def validate_skill(skill_dir: Path) -> tuple[str, str] | None:
         fail(f"{skill_md}: description must not contain XML tags")
     else:
         ok(f"{skill_md}: description ({len(description)} chars)")
+
+    if "compatibility" in fields:
+        compatibility = fields["compatibility"]
+        if not compatibility.strip() or len(compatibility) > 500:
+            fail(
+                f"{skill_md}: compatibility must contain 1-500 characters "
+                f"(got {len(compatibility)})"
+            )
+        else:
+            ok(f"{skill_md}: compatibility ({len(compatibility)} chars)")
 
     version = parse_metadata_version(text)
     if not version:

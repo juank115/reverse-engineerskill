@@ -146,16 +146,28 @@ def parse_pe(data: bytes) -> dict:
     if len(data) < 0x40 or data[:2] != b"MZ":
         return {"format": "PE", "error": "missing MZ header"}
     e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+    if e_lfanew > len(data) - 4:
+        return {"format": "PE", "error": "PE header offset is outside the file"}
     if data[e_lfanew:e_lfanew + 4] != b"PE\0\0":
         return {"format": "PE", "error": "missing PE signature"}
+    if e_lfanew > len(data) - 24:
+        return {"format": "PE", "error": "truncated COFF header"}
 
     machine, num_sections = struct.unpack_from("<HH", data, e_lfanew + 4)
     timestamp = struct.unpack_from("<I", data, e_lfanew + 8)[0]
     opt_size = struct.unpack_from("<H", data, e_lfanew + 20)[0]
     characteristics = struct.unpack_from("<H", data, e_lfanew + 22)[0]
-    magic = struct.unpack_from("<H", data, e_lfanew + 24)[0]
 
     info["architecture"] = PE_MACHINES.get(machine, f"unknown (0x{machine:04x})")
+    optional_header = e_lfanew + 24
+    if opt_size < 2:
+        info["error"] = "missing PE optional header"
+        return info
+    if opt_size > len(data) - optional_header:
+        info["error"] = "truncated PE optional header"
+        return info
+
+    magic = struct.unpack_from("<H", data, optional_header)[0]
     info["pe_type"] = "PE32+" if magic == 0x20B else "PE32" if magic == 0x10B else f"unknown (0x{magic:04x})"
     info["compile_timestamp"] = timestamp
     kinds = []
@@ -168,10 +180,11 @@ def parse_pe(data: bytes) -> dict:
     info["kind"] = ", ".join(kinds) or "object/other"
 
     sections = []
-    table = e_lfanew + 24 + opt_size
+    table = optional_header + opt_size
     for i in range(num_sections):
         off = table + i * 40
         if off + 40 > len(data):
+            info["error"] = "truncated PE section table"
             break
         name = data[off:off + 8].rstrip(b"\x00")
         virtual_size, _vaddr, raw_size, raw_ptr = struct.unpack_from("<IIII", data, off + 8)
@@ -209,7 +222,17 @@ def parse_pe(data: bytes) -> dict:
 
 def parse_elf(data: bytes) -> dict:
     info: dict = {"format": "ELF"}
+    if len(data) < 6:
+        return {"format": "ELF", "error": "truncated ELF identification"}
     ei_class, ei_data = data[4], data[5]
+    if ei_class not in (1, 2):
+        return {"format": "ELF", "error": f"invalid ELF class ({ei_class})"}
+    if ei_data not in (1, 2):
+        return {"format": "ELF", "error": f"invalid ELF byte order ({ei_data})"}
+    header_size = 52 if ei_class == 1 else 64
+    if len(data) < header_size:
+        return {"format": "ELF", "error": f"truncated {ei_class * 32}-bit ELF header"}
+
     endian = "<" if ei_data == 1 else ">"
     e_type, e_machine = struct.unpack_from(f"{endian}HH", data, 16)
     info["class"] = "64-bit" if ei_class == 2 else "32-bit"
@@ -322,9 +345,9 @@ def print_report(report: dict) -> None:
             for s in strings:
                 print(f"  {s[:120]}")
 
-    print("\nNext steps: verify the warnings with static analysis and search the SHA-256 "
-          "on VirusTotal/MalwareBazaar. Do not execute the sample until the mandatory "
-          "isolation gate in SKILL.md is confirmed.")
+    print("\nNext steps: verify the warnings with static analysis and, if useful, look up "
+          "the SHA-256 on VirusTotal/MalwareBazaar without uploading the sample. Do not "
+          "execute the sample until the mandatory isolation gate in SKILL.md is confirmed.")
 
 
 def main() -> int:
@@ -339,7 +362,11 @@ def main() -> int:
         print(f"error: not a file: {args.file}", file=sys.stderr)
         return 2
 
-    report = triage(args.file, args.strings, args.min_len)
+    try:
+        report = triage(args.file, args.strings, args.min_len)
+    except OSError as exc:
+        print(f"error: cannot read {args.file}: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         print(json.dumps(report, indent=2))
     else:

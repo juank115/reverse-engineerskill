@@ -5,7 +5,7 @@ license: MIT
 compatibility: claude-code, opencode, codex, cursor
 metadata:
   author: juank.ai12
-  version: 1.2.1
+  version: 1.2.2
   audience: beginners
   language: en
   topics: static-analysis, dynamic-analysis, malware, firmware, disassembly, debugging
@@ -235,7 +235,7 @@ When helping the user, structure your response like this:
 One-paragraph summary of the finding or next step.
 
 ## Analysis
-Step-by-step reasoning, tool output, and interpretation.
+Concise methodology, relevant tool output, and evidence-based interpretation.
 
 ## Findings
 - Bullet 1

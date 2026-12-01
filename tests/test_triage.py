@@ -14,6 +14,50 @@ SPEC.loader.exec_module(triage_script)
 
 
 class TriageTests(unittest.TestCase):
+    def test_pe_parser_reports_out_of_range_header_offset(self):
+        sample = bytearray(0x40)
+        sample[:2] = b"MZ"
+        struct.pack_into("<I", sample, 0x3C, 0xFFFFFFFF)
+
+        report = triage_script.parse_pe(sample)
+
+        self.assertEqual(report["error"], "PE header offset is outside the file")
+
+    def test_triage_returns_parse_error_for_malformed_pe_file(self):
+        sample = bytearray(0x40)
+        sample[:2] = b"MZ"
+        struct.pack_into("<I", sample, 0x3C, 0xFFFFFFFF)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "malformed.exe"
+            path.write_bytes(sample)
+            report = triage_script.triage(path, max_strings=20, min_len=5)
+
+        self.assertEqual(report["format"], "PE")
+        self.assertEqual(report["error"], "PE header offset is outside the file")
+
+    def test_pe_parser_reports_truncated_optional_header(self):
+        sample = bytearray(0x80)
+        sample[:2] = b"MZ"
+        struct.pack_into("<I", sample, 0x3C, 0x40)
+        sample[0x40:0x44] = b"PE\0\0"
+        struct.pack_into("<HH", sample, 0x44, 0x8664, 1)
+        struct.pack_into("<H", sample, 0x54, 0xE0)
+
+        report = triage_script.parse_pe(sample)
+
+        self.assertEqual(report["error"], "truncated PE optional header")
+
+    def test_elf_parser_reports_invalid_or_truncated_headers(self):
+        short_header = b"\x7fELF\x02\x01" + bytes(20)
+        invalid_class = b"\x7fELF\x00\x01"
+
+        self.assertIn("truncated", triage_script.parse_elf(short_header)["error"])
+        self.assertEqual(
+            triage_script.parse_elf(invalid_class)["error"],
+            "invalid ELF class (0)",
+        )
+
     def test_detects_ascii_and_utf16_anti_analysis_strings(self):
         data = b"IsDebuggerPresent\x00" + "VBoxService".encode("utf-16le")
 
